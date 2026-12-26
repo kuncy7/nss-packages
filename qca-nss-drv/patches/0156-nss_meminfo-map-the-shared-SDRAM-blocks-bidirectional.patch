@@ -1,0 +1,58 @@
+From: Stanislaw Pal <kuncy7@gmail.com>
+Subject: [PATCH] nss_meminfo: map the shared SDRAM blocks bidirectional
+
+The SDRAM blocks the firmware requests and the N2H/H2N descriptor rings
+are mapped DMA_TO_DEVICE, then synced for the CPU with DMA_FROM_DEVICE
+(nss_if_mem_map at probe and on every interrupt, the N2H descriptors on
+receive) and unmapped with DMA_FROM_DEVICE. Host and firmware both read
+and write this memory, so map and unmap it DMA_BIDIRECTIONAL.
+
+With CONFIG_DMA_API_DEBUG the old mapping is reported at probe:
+
+  DMA-API: qca-nss 7a00000.nss: device driver syncs DMA memory with
+  different direction [...] [mapped with DMA_TO_DEVICE] [synced with
+  DMA_FROM_DEVICE]
+
+No change in cache maintenance on arm64: mapping cleans the range for
+any direction, and unmapping invalidates it for DMA_BIDIRECTIONAL as it
+did for DMA_FROM_DEVICE.
+
+Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
+---
+ nss_meminfo.c | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/nss_meminfo.c b/nss_meminfo.c
+--- a/nss_meminfo.c
++++ b/nss_meminfo.c
+@@ -70,7 +70,7 @@
+ 	/*
+ 	 * Unmap it since every SDRAM memory had been mapped.
+ 	 */
+-	dma_unmap_single(nss_ctx->dev, dma_addr, size, DMA_FROM_DEVICE);
++	dma_unmap_single(nss_ctx->dev, dma_addr, size, DMA_BIDIRECTIONAL);
+ 	kfree(kern_addr);
+ }
+ 
+@@ -342,7 +342,11 @@
+ 				goto cleanup;
+ 			}
+ 
+-			dma_addr = dma_map_single(nss_ctx->dev, kern_addr, r->size, DMA_TO_DEVICE);
++			/*
++			 * Host and firmware both read and write these blocks
++			 * (nss_if_mem_map is synced in either direction).
++			 */
++			dma_addr = dma_map_single(nss_ctx->dev, kern_addr, r->size, DMA_BIDIRECTIONAL);
+ 			if (unlikely(dma_mapping_error(nss_ctx->dev, dma_addr))) {
+ 				nss_info_always("%px: failed to map SDRAM block\n", nss_ctx);
+ 				goto cleanup;
+@@ -456,7 +460,7 @@
+ 			return false;
+ 
+ 		info->dma_addr = dma_map_single(nss_ctx->dev, (void *)info->kern_addr,
+-						info->total_size, DMA_TO_DEVICE);
++						info->total_size, DMA_BIDIRECTIONAL);
+ 		if (unlikely(dma_mapping_error(nss_ctx->dev, info->dma_addr))) {
+ 			kfree((void *)info->kern_addr);
+ 			return false;
