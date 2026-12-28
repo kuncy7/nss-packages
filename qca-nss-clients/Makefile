@@ -210,6 +210,24 @@ define KernelPackage/qca-nss-drv-map-t/description
 NSS connection manager for MAP-T - hardware offload of 464xlat/MAP-T.
 endef
 
+define KernelPackage/qca-nss-drv-tunipip6
+  SECTION:=kernel
+  CATEGORY:=Kernel modules
+  SUBMENU:=Network Devices
+  TITLE:=NSS connection manager for IPv4-in-IPv6 tunnels (DS-Lite, MAP-E)
+  DEPENDS:=@(TARGET_qualcommax||TARGET_ipq806x) \
+	   +kmod-qca-nss-drv \
+	   +@NSS_DRV_TUNIPIP6_ENABLE \
+	   +kmod-ip6-tunnel
+  FILES:=$(PKG_BUILD_DIR)/tunipip6/qca-nss-tunipip6.ko
+  AUTOLOAD:=$(call AutoLoad,51,qca-nss-tunipip6)
+endef
+
+define KernelPackage/qca-nss-drv-tunipip6/description
+NSS connection manager for IPv4-in-IPv6 tunnels (ip6tnl in ipip6 mode):
+DS-Lite and MAP-E. EXPERIMENTAL on this tree, not validated.
+endef
+
 ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-qdisc),)
 NSS_CLIENTS_MAKE_OPTS+=qdisc=y
 # PPE shaper mode and NSS-bridge qdisc attach need qca-ssdk and
@@ -229,6 +247,10 @@ endif
 ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-map-t),)
 NSS_CLIENTS_MAKE_OPTS+=map-t=y
 EXTRA_CFLAGS+= -I$(STAGING_DIR)/usr/include/nat46
+endif
+
+ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-tunipip6),)
+NSS_CLIENTS_MAKE_OPTS+=tunipip6=y
 endif
 
 ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-bridge-mgr),)
@@ -280,6 +302,7 @@ $(eval $(call KernelPackage,qca-nss-drv-vlan-mgr))
 $(eval $(call KernelPackage,qca-nss-drv-qdisc))
 $(eval $(call KernelPackage,qca-nss-drv-igs))
 $(eval $(call KernelPackage,qca-nss-drv-map-t))
+$(eval $(call KernelPackage,qca-nss-drv-tunipip6))
 $(eval $(call KernelPackage,qca-nss-drv-bridge-mgr))
 $(eval $(call KernelPackage,qca-nss-drv-netlink))
 $(eval $(call KernelPackage,qca-nss-drv-mirror))

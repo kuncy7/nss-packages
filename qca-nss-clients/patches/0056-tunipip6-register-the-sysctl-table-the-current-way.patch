@@ -1,0 +1,111 @@
+From: Stanislaw Pal <kuncy7@gmail.com>
+Subject: [PATCH] tunipip6: register the sysctl table the current way
+
+The table used child directories and register_sysctl_table(), both gone
+from the kernel, and handlers with the old prototype. Register the leaf
+table under dev/nss/ipip6 and take the kernel buffer the sysctl core
+passes in.
+
+Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
+---
+--- a/tunipip6/nss_connmgr_tunipip6_sysctl.c
++++ b/tunipip6/nss_connmgr_tunipip6_sysctl.c
+@@ -52,7 +52,7 @@
+ };
+ 
+ 
+-static int nss_tunipip6_data_parser(struct ctl_table *ctl, int write, void __user *buffer, size_t *lenp, loff_t *ppos, enum nss_tunipip6_sysctl_mode mode)
++static int nss_tunipip6_data_parser(const struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos, enum nss_tunipip6_sysctl_mode mode)
+ {
+ 	char dev_name[NETDEV_STR_LEN] = {0}, ipv6_prefix_str[PREFIX_STR_LEN] = {0}, ipv6_suffix_str[PREFIX_STR_LEN] = {0}, ipv4_prefix_str[PREFIX_STR_LEN] = {0};
+ 	uint32_t ipv6_prefix[4], ipv6_prefix_len, ipv6_suffix[4], ipv6_suffix_len, ipv4_prefix, ipv4_prefix_len, ea_len, psid_offset;
+@@ -83,10 +83,8 @@
+ 		count = MAX_PROC_SIZE;
+ 	}
+ 
+-	if (copy_from_user(buf, buffer, count)) {
+-		kfree(pfree);
+-		return -EFAULT;
+-	}
++	/* The sysctl core hands the handler a kernel copy of the user's data */
++	memcpy(buf, buffer, count);
+ 
+ 	while (buf) {
+ 		char *param, *value;
+@@ -368,27 +366,27 @@
+ 	return 0;
+ }
+ 
+-static int nss_tunipip6_cmd_procfs_add_maprule(struct ctl_table *ctl, int write, void __user *buffer, size_t *lenp, loff_t *ppos)
++static int nss_tunipip6_cmd_procfs_add_maprule(const struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+ {
+ 	return nss_tunipip6_data_parser(ctl, write, buffer, lenp, ppos, NSS_TUNIPIP6_SYSCTL_ADD_MAPRULE);
+ }
+ 
+-static int nss_tunipip6_cmd_procfs_del_maprule(struct ctl_table *ctl, int write, void __user *buffer, size_t *lenp, loff_t *ppos)
++static int nss_tunipip6_cmd_procfs_del_maprule(const struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+ {
+ 	return nss_tunipip6_data_parser(ctl, write, buffer, lenp, ppos, NSS_TUNIPIP6_SYSCTL_DEL_MAPRULE);
+ }
+ 
+-static int nss_tunipip6_cmd_procfs_flush_fmr_rule(struct ctl_table *ctl, int write, void __user *buffer, size_t *lenp, loff_t *ppos)
++static int nss_tunipip6_cmd_procfs_flush_fmr_rule(const struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+ {
+ 	return nss_tunipip6_data_parser(ctl, write, buffer, lenp, ppos, NSS_TUNIPIP6_SYSCTL_FLUSH_FMR_RULE);
+ }
+ 
+-static int nss_tunipip6_cmd_procfs_enable_frag_id(struct ctl_table *ctl, int write, void __user *buffer, size_t *lenp, loff_t *ppos)
++static int nss_tunipip6_cmd_procfs_enable_frag_id(const struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+ {
+ 	return nss_tunipip6_data_parser(ctl, write, buffer, lenp, ppos, NSS_TUNIPIP6_SYSCTL_FRAG_ID);
+ }
+ 
+-static int nss_tunipip6_cmd_procfs_read_help(struct ctl_table *ctl, int write, void __user *buffer, size_t *lenp, loff_t *ppos)
++static int nss_tunipip6_cmd_procfs_read_help(const struct ctl_table *ctl, int write, void *buffer, size_t *lenp, loff_t *ppos)
+ {
+ 	int ret = proc_dointvec(ctl, write, buffer, lenp, ppos);
+ 
+@@ -446,34 +444,6 @@
+ 		.mode			= 0400,
+ 		.proc_handler		= &nss_tunipip6_cmd_procfs_read_help,
+ 	},
+-	{ }
+-};
+-
+-static struct ctl_table nss_tunipip6_root_dir[] = {
+-	{
+-		.procname		= "ipip6",
+-		.mode			= 0555,
+-		.child			= nss_tunipip6_table,
+-	},
+-	{ }
+-};
+-
+-static struct ctl_table nss_tunipip6_nss_root_dir[] = {
+-	{
+-		.procname		= "nss",
+-		.mode			= 0555,
+-		.child			= nss_tunipip6_root_dir,
+-	},
+-	{ }
+-};
+-
+-static struct ctl_table nss_tunipip6_root[] = {
+-	{
+-		.procname		= "dev",
+-		.mode			= 0555,
+-		.child			= nss_tunipip6_nss_root_dir,
+-	},
+-	{ }
+ };
+ 
+ static struct ctl_table_header *nss_tunipip6_ctl_header;
+@@ -483,7 +453,7 @@
+  * 	Register command line interface for tunipip6.
+  */
+ bool nss_tunipip6_sysctl_register(void) {
+-	nss_tunipip6_ctl_header = register_sysctl_table(nss_tunipip6_root);
++	nss_tunipip6_ctl_header = register_sysctl("dev/nss/ipip6", nss_tunipip6_table);
+ 	if (!nss_tunipip6_ctl_header) {
+ 		return false;
+ 	}
