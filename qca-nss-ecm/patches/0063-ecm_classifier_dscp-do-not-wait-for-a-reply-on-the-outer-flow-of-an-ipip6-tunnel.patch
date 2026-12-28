@@ -1,0 +1,37 @@
+From: Stanislaw Pal <kuncy7@gmail.com>
+Subject: [PATCH] ecm_classifier_dscp: do not wait for a reply on the outer
+ flow of an ipip6 tunnel
+
+With accel_delay_pkts set to 1, the DSCP classifier denies acceleration
+of a non-TCP flow until it has seen a packet in each direction. The
+outer flow of an ipip6 tunnel (DS-Lite, MAP-E) that ends on the router
+never shows the second one: what arrives from the tunnel is delivered
+locally and does not pass the post-routing hook. The outer IPv6 rule is
+then never pushed, the firmware encapsulates what the inner IPv4 rule
+sends it, and every packet from the tunnel leaves as an exception to the
+host (ipv6_tunipip6_no_icme).
+
+The default classifier already skips the delay for protocols other than
+TCP and UDP. Let the DSCP classifier take the uni-directional values at
+once for IPv4-in-IPv6.
+
+Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
+---
+--- a/ecm_classifier_dscp.c
++++ b/ecm_classifier_dscp.c
+@@ -460,10 +460,13 @@ static void ecm_classifier_dscp_process(
+ 		 * Option 2: Wait for seeing N number of packets. If we still don't see reply,
+ 		 * set the uni-directional values.
+ 		 * A multicast flow never sees a reply, so it takes the
+-		 * uni-directional values at once.
++		 * uni-directional values at once. So does the outer flow of an
++		 * IPv4-in-IPv6 tunnel that ends here: what arrives from the
++		 * tunnel is delivered locally and never passes the hook.
+ 		 */
+ 		if (ecm_classifier_accel_delay_pkts &&
+-		    !ecm_ip_addr_is_multicast(ip_hdr->dest_addr)) {
++		    !ecm_ip_addr_is_multicast(ip_hdr->dest_addr) &&
++		    !(!ip_hdr->is_v4 && protocol == IPPROTO_IPIP)) {
+ 			/*
+ 			 * Stop the processing if both side packets are already seen.
+ 			 * Above the process response is already set to allow the
