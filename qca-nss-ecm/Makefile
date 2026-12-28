@@ -32,6 +32,7 @@ PKG_CONFIG_DEPENDS:= \
 	CONFIG_PACKAGE_kmod-pppoe \
 	CONFIG_PACKAGE_kmod-qca-nss-drv \
 	CONFIG_PACKAGE_kmod-qca-nss-drv-igs \
+	CONFIG_PACKAGE_kmod-qca-nss-drv-tunipip6 \
 	CONFIG_TARGET_qualcommax_ipq50xx
 
 include $(INCLUDE_DIR)/kernel.mk
@@ -163,8 +164,13 @@ ECM_MAKE_OPTS+=ECM_INTERFACE_GRE_TAP_ENABLE=n \
 # exercised is worse than one that is off - it changes how ECM classifies
 # flows without anyone having checked the result. Forced off regardless of
 # kmod-sit / kmod-ip6-tunnel, the same way bonding is below.
-ECM_MAKE_OPTS+=ECM_INTERFACE_SIT_ENABLE=n \
-			   ECM_INTERFACE_TUNIPIP6_ENABLE=n
+ECM_MAKE_OPTS+=ECM_INTERFACE_SIT_ENABLE=n
+# EXPERIMENT (kuncy7/openwrt-nss-edma#120): IPIP6 follows the tunipip6 client.
+ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-tunipip6),)
+ECM_MAKE_OPTS+=ECM_INTERFACE_TUNIPIP6_ENABLE=y
+else
+ECM_MAKE_OPTS+=ECM_INTERFACE_TUNIPIP6_ENABLE=n
+endif
 
 # The EDMA-rework kernel does not carry the QCA bonding hooks
 # (bond_get_tx_dev), so LAG offload must stay off regardless of
