@@ -1,0 +1,217 @@
+From: Stanislaw Pal <kuncy7@gmail.com>
+Subject: [PATCH] frontends: cmn: leave an ip6tnl flow on the host when the
+ engine has no interface for it
+
+For a packet without a connection in the database ECM allocates a
+connection and a front end and builds the interface hierarchy. For an
+ip6tnl device ecm_interface_establish_and_ref() asks the acceleration
+engine for its interface number and returns NULL when there is none
+("TUNIPIP6 interface is not ready yet"). The hierarchy fails, the
+connection is freed and nothing is kept, so the next packet of the same
+flow does all of it again. That is meant for the moment before the
+tunipip6 client has registered the tunnel; without the client it never
+ends.
+
+Measured on a GL-B3000 (IPQ5018, firmware 12.5-210) with a plain ipip6
+tunnel and no tunipip6 client, iperf3 TCP through the tunnel: 42-47
+Mbit/s into the LAN and 51-72 out of it with ECM running, 148-155 and
+236-261 with the ECM front ends stopped. The path of a packet is the
+same in both cases (firmware, host, firmware), one core is busy in
+both, and v4_ported_{from,to}_hierarchy_creation_fail and
+v6_non_ported_from_hierarchy_creation_fail grow by one per packet.
+
+Check for it at the start of the routing and bridge hooks, before
+anything is allocated: a packet that came from or goes to an ip6tnl
+device the engine does not know is left to the host. The outer IPv6
+packet is covered as well, as ip6_tunnel names the tunnel as its input
+interface. With ECM built without IPIP6 no ip6tnl device can be
+accelerated, so all of them are skipped.
+
+Asking the driver walks its interface table under a lock, and doing
+that for every packet still cost up to a quarter of the rate, so the
+last device that was not found is remembered for a second. A tunnel the
+client registers is a new device and is found at once.
+
+With this the same test gives 141-149 and 235-254 Mbit/s without the
+client, the rate of the stopped front ends. With the client loaded the
+flows are accelerated as before (616-699 and 483-512) and the new
+counters, v4_tunnel6_not_in_ae and v6_tunnel6_not_in_ae, stand still.
+
+Link: https://github.com/kuncy7/openwrt-nss-edma/issues/120
+Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
+---
+--- a/frontends/cmn/ecm_ipv4.c
++++ b/frontends/cmn/ecm_ipv4.c
+@@ -1829,6 +1829,17 @@ static unsigned int ecm_ipv4_post_routin
+ 		return NF_ACCEPT;
+ 	}
+ 
++	/*
++	 * A flow through an ip6tnl device that the acceleration engine does not
++	 * know stays on the host.
++	 */
++	if (ecm_front_end_common_tunnel6_not_in_ae(in) ||
++	    ecm_front_end_common_tunnel6_not_in_ae(out)) {
++		dev_put(in);
++		ecm_stats_v4_inc(ECM_STATS_V4_EXCEPTION_CMN, ECM_STATS_V4_EXCEPTION_TUNNEL6_NOT_IN_AE);
++		return NF_ACCEPT;
++	}
++
+ #ifndef ECM_INTERFACE_OVS_BRIDGE_ENABLE
+ 	/*
+ 	 * skip OpenVSwitch flows because we don't accelerate them
+@@ -2071,6 +2082,17 @@ static unsigned int ecm_ipv4_bridge_post
+ 		return NF_ACCEPT;
+ 	}
+ 
++	/*
++	 * Routed here from an ip6tnl device that the acceleration engine does
++	 * not know: the flow stays on the host.
++	 */
++	if (ecm_front_end_common_tunnel6_not_in_ae(in)) {
++		dev_put(bridge);
++		dev_put(in);
++		ecm_stats_v4_inc(ECM_STATS_V4_EXCEPTION_CMN, ECM_STATS_V4_EXCEPTION_TUNNEL6_NOT_IN_AE);
++		return NF_ACCEPT;
++	}
++
+ 	dev_put(in);
+ 
+ 	/*
+--- a/frontends/cmn/ecm_ipv6.c
++++ b/frontends/cmn/ecm_ipv6.c
+@@ -1921,6 +1921,17 @@ static unsigned int ecm_ipv6_post_routin
+ 	}
+ 
+ 	/*
++	 * A flow through an ip6tnl device that the acceleration engine does not
++	 * know stays on the host.
++	 */
++	if (ecm_front_end_common_tunnel6_not_in_ae(in) ||
++	    ecm_front_end_common_tunnel6_not_in_ae(out)) {
++		dev_put(in);
++		ecm_stats_v6_inc(ECM_STATS_V6_EXCEPTION_CMN, ECM_STATS_V6_EXCEPTION_TUNNEL6_NOT_IN_AE);
++		return NF_ACCEPT;
++	}
++
++	/*
+ 	 * Skip bridge flow packet when it is not a hairpin NAT flow.
+ 	 */
+ 	if (ecm_ipv6_is_bridge_pkt(in, out)) {
+@@ -2175,6 +2186,17 @@ static unsigned int ecm_ipv6_bridge_post
+ 		return NF_ACCEPT;
+ 	}
+ 
++	/*
++	 * Routed here from an ip6tnl device that the acceleration engine does
++	 * not know: the flow stays on the host.
++	 */
++	if (ecm_front_end_common_tunnel6_not_in_ae(in)) {
++		dev_put(bridge);
++		dev_put(in);
++		ecm_stats_v6_inc(ECM_STATS_V6_EXCEPTION_CMN, ECM_STATS_V6_EXCEPTION_TUNNEL6_NOT_IN_AE);
++		return NF_ACCEPT;
++	}
++
+ 	dev_put(in);
+ 
+ 	/*
+--- a/frontends/cmn/ecm_stats_v4.c
++++ b/frontends/cmn/ecm_stats_v4.c
+@@ -76,6 +76,7 @@ static const char* ecm_stats_v4_exceptio
+ 	"v4_unsupported_l2tpv3_protocol",
+ 	"v4_unsupported_IPsec_ESP_passthrough",
+ 	"v4_bridge_sub_id_mismatch",
++	"v4_tunnel6_not_in_ae",
+ };
+ 
+ static const char* ecm_stats_v4_exception_ported_name_str[] = {
+--- a/frontends/cmn/ecm_stats_v4.h
++++ b/frontends/cmn/ecm_stats_v4.h
+@@ -102,6 +102,8 @@ enum ecm_stats_v4_exception_cmn_events {
+ 			/* Number of IPv4 packets ignored as unsupported IPsec ESP passthrough */
+ 	ECM_STATS_V4_EXCEPTION_BRIDGE_SUB_ID_MISMATCH,
+ 			/* Number of packets ignored due to sub-bridge id mismatch */
++	ECM_STATS_V4_EXCEPTION_TUNNEL6_NOT_IN_AE,
++			/* Number of IPv4 packets ignored as the ip6tnl device has no AE interface */
+ 	ECM_STATS_V4_EXCEPTION_CMN_MAX
+ 		/*Maximum common exceptions for IPv4 flows*/
+ 
+--- a/frontends/cmn/ecm_stats_v6.c
++++ b/frontends/cmn/ecm_stats_v6.c
+@@ -73,6 +73,7 @@ static const char* ecm_stats_v6_exceptio
+ 	"v6_unsupported_l2tpv3_protocol",
+ 	"v6_unsupported_IPsec_ESP_passthrough",
+ 	"v6_bridge_sub_id_mismatch",
++	"v6_tunnel6_not_in_ae",
+ };
+ 
+ static const char* ecm_stats_v6_exception_ported_name_str[] = {
+--- a/frontends/cmn/ecm_stats_v6.h
++++ b/frontends/cmn/ecm_stats_v6.h
+@@ -102,6 +102,8 @@ enum ecm_stats_v6_exception_cmn_events {
+ 			/* Number of IPv6 packets ignored as unsupported IPsec ESP passthrough */
+ 	ECM_STATS_V6_EXCEPTION_BRIDGE_SUB_ID_MISMATCH,
+ 			/* Number of IPv6 packets ignored due to sub-bridge id mismatch */
++	ECM_STATS_V6_EXCEPTION_TUNNEL6_NOT_IN_AE,
++			/* Number of IPv6 packets ignored as the ip6tnl device has no AE interface */
+ 	ECM_STATS_V6_EXCEPTION_CMN_MAX
+ 			/*Maximum common exceptions for IPv6 flows*/
+ };
+--- a/frontends/include/ecm_front_end_common.h
++++ b/frontends/include/ecm_front_end_common.h
+@@ -542,4 +542,6 @@ bool ecm_front_end_is_ae_type_feature_su
+ enum ecm_front_end_engine ecm_front_end_ae_type_to_supported_ae_engine(uint32_t *flags,
+ 									ecm_ae_classifier_result_t ae_type);
+ ecm_ae_classifier_result_t ecm_front_end_accel_engine_to_ae_type(enum ecm_front_end_engine accel_engine);
++
++bool ecm_front_end_common_tunnel6_not_in_ae(struct net_device *dev);
+ #endif  /* __ECM_FRONT_END_COMMON_H */
+--- a/frontends/ecm_front_end_common.c
++++ b/frontends/ecm_front_end_common.c
+@@ -2705,3 +2705,45 @@ ecm_ae_classifier_result_t ecm_front_end
+ 		return ECM_AE_CLASSIFIER_RESULT_NONE;
+ 	}
+ }
++
++/*
++ * ecm_front_end_common_tunnel6_not_in_ae()
++ *	True for an ip6tnl device the acceleration engine has no interface for.
++ *
++ * A flow through such a device can never be accelerated, and the interface
++ * hierarchy cannot be built for it, so no connection is kept in the database:
++ * every packet would allocate a connection, fail and free it again.
++ */
++bool ecm_front_end_common_tunnel6_not_in_ae(struct net_device *dev)
++{
++#if defined(ECM_INTERFACE_TUNIPIP6_ENABLE) && defined(ECM_FRONT_END_NSS_ENABLE)
++	/*
++	 * The lookup walks the interface table of the driver under its lock.
++	 * That is too much for every packet of a flow that stays on the host,
++	 * so the last device that was not found is remembered for a second:
++	 * its ifindex in the upper half, the time in the lower one.
++	 */
++	static atomic64_t miss;
++	u64 seen;
++#endif
++
++	if (!dev || dev->type != ARPHRD_TUNNEL6) {
++		return false;
++	}
++
++#if defined(ECM_INTERFACE_TUNIPIP6_ENABLE) && defined(ECM_FRONT_END_NSS_ENABLE)
++	seen = atomic64_read(&miss);
++	if ((u32)(seen >> 32) == (u32)dev->ifindex &&
++	    (u32)jiffies - (u32)seen < HZ) {
++		return true;
++	}
++
++	if (nss_cmn_get_interface_number_by_dev_and_type(dev,
++			NSS_DYNAMIC_INTERFACE_TYPE_TUNIPIP6_INNER) >= 0) {
++		return false;
++	}
++
++	atomic64_set(&miss, ((u64)dev->ifindex << 32) | (u32)jiffies);
++#endif
++	return true;
++}
