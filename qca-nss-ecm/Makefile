@@ -165,7 +165,7 @@ ECM_MAKE_OPTS+=ECM_INTERFACE_GRE_TAP_ENABLE=n \
 # flows without anyone having checked the result. Forced off regardless of
 # kmod-sit / kmod-ip6-tunnel, the same way bonding is below.
 ECM_MAKE_OPTS+=ECM_INTERFACE_SIT_ENABLE=n
-# EXPERIMENT (kuncy7/openwrt-nss-edma#120): IPIP6 follows the tunipip6 client.
+# IPIP6 follows the tunipip6 client (kuncy7/openwrt-nss-edma#120).
 ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-tunipip6),)
 ECM_MAKE_OPTS+=ECM_INTERFACE_TUNIPIP6_ENABLE=y
 else

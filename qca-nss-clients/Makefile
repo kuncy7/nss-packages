@@ -225,7 +225,9 @@ endef
 
 define KernelPackage/qca-nss-drv-tunipip6/description
 NSS connection manager for IPv4-in-IPv6 tunnels (ip6tnl in ipip6 mode):
-DS-Lite and MAP-E. EXPERIMENTAL on this tree, not validated.
+DS-Lite and MAP-E. Not selected by default. Tested on IPQ5018 with firmware
+12.5-210: a plain ipip6 tunnel on a GL-B3000 and MAP-E on an Archer AX55 v1.
+Not tested: DS-Lite, FMR rules, PPPoE or a VLAN under the tunnel.
 endef
 
 ifneq ($(CONFIG_PACKAGE_kmod-qca-nss-drv-qdisc),)
